@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
 
@@ -28,8 +29,25 @@ func main() {
 		port = "4000"
 	}
 
-	r := chi.NewRouter()
+	
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dbCancel()
+
+	pool, err := pgxpool.New(dbCtx, os.Getenv("DATABASE_URL"))
+	if err != nil{
+		log.Fatal("bad database settings: ", err)
+	}
+	defer pool.Close()
+
+	if err := pool.Ping(dbCtx); err != nil{
+		log.Fatal("cannot reach database: ", err)
+	}
+	logger.Info("connected to database")
+
+
+	// Routes
+	r := chi.NewRouter()
 	r.Use(requestLogger(logger))
 	r.Get("/health", health)
 
