@@ -13,11 +13,11 @@ func TestCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal("failed to create encoder: ", err)
 	}
-	
+
 	for i := range 5 {
 		code, err := s.Encode([]uint64{uint64(i + 1)})
 
-		if err != nil{
+		if err != nil {
 			t.Log("Encoding failed: ", err)
 		}
 
