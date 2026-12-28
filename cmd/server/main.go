@@ -29,22 +29,20 @@ func main() {
 		port = "4000"
 	}
 
-	
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer dbCancel()
 
 	pool, err := pgxpool.New(dbCtx, os.Getenv("DATABASE_URL"))
-	if err != nil{
+	if err != nil {
 		log.Fatal("bad database settings: ", err)
 	}
 	defer pool.Close()
 
-	if err := pool.Ping(dbCtx); err != nil{
+	if err := pool.Ping(dbCtx); err != nil {
 		log.Fatal("cannot reach database: ", err)
 	}
 	logger.Info("connected to database")
-
 
 	// Routes
 	r := chi.NewRouter()
