@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"log/slog"
@@ -15,7 +16,12 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
+	"github.com/sqids/sqids-go"
 )
+
+type createLinkRequest struct {
+	URL string `json:"url"`
+}
 
 func main() {
 	err := godotenv.Load()
@@ -44,10 +50,23 @@ func main() {
 	}
 	logger.Info("connected to database")
 
+	// Sqids Encoder
+	alphabet := os.Getenv("SQIDS_ALPHABET")
+	if alphabet == "" {
+		log.Fatal("SQIDS_ALPHABET is not set")
+	}
+
+	encoder, err := sqids.New(sqids.Options{MinLength: 6, Alphabet: alphabet})
+
+	if err != nil {
+		log.Fatal("failed to create encoder: ", err)
+	}
+
 	// Routes
 	r := chi.NewRouter()
 	r.Use(requestLogger(logger))
 	r.Get("/health", health(pool))
+	r.Post("/links", createLink(pool, encoder))
 
 	s := &http.Server{
 		Addr:           ":" + port,
@@ -96,6 +115,49 @@ func health(pool *pgxpool.Pool) http.HandlerFunc {
 
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("API is healthy"))
+	}
+}
+
+func createLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req createLinkRequest
+		err := json.NewDecoder(r.Body).Decode(&req)
+
+		if err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+
+		if req.URL == "" {
+			http.Error(w, "url is empty", http.StatusBadRequest)
+			return
+		}
+
+		var id int64
+		err = pool.QueryRow(r.Context(), "SELECT nextval('link_count')").Scan(&id)
+		if err != nil {
+			log.Println("counter row query failed: ", err)
+			http.Error(w, "something went wrong", http.StatusInternalServerError)
+			return
+		}
+
+		code, err := encoder.Encode([]uint64{uint64(id)})
+		if err != nil {
+			log.Println("url encoding failed: ", err)
+			http.Error(w, "something went wrong", http.StatusInternalServerError)
+			return
+		}
+
+		_, err = pool.Exec(r.Context(), "INSERT INTO links (short_code, long_url) VALUES ($1, $2)", code, req.URL)
+		if err != nil {
+			log.Println("link db write failed: ", err)
+			http.Error(w, "something went wrong", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]string{"short_code": code})
 	}
 }
 
