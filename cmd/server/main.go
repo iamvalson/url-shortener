@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/sqids/sqids-go"
@@ -67,6 +68,7 @@ func main() {
 	r.Use(requestLogger(logger))
 	r.Get("/health", health(pool))
 	r.Post("/links", createLink(pool, encoder))
+	r.Get("/{code}", redirect(pool))
 
 	s := &http.Server{
 		Addr:           ":" + port,
@@ -158,6 +160,28 @@ func createLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]string{"short_code": code})
+	}
+}
+
+func redirect(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code := chi.URLParam(r, "code")
+
+		var longURL string
+		err := pool.QueryRow(r.Context(), "SELECT long_url FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL)
+
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "link not found", http.StatusNotFound)
+			return
+		}
+
+		if err != nil {
+			log.Println("fetch long_url failed: ", err)
+			http.Error(w, "something went wrong", http.StatusInternalServerError)
+			return
+		}
+
+		http.Redirect(w, r, longURL, http.StatusFound)
 	}
 }
 
