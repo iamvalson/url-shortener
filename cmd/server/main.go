@@ -47,7 +47,7 @@ func main() {
 	// Routes
 	r := chi.NewRouter()
 	r.Use(requestLogger(logger))
-	r.Get("/health", health)
+	r.Get("/health", health(pool))
 
 	s := &http.Server{
 		Addr:           ":" + port,
@@ -83,9 +83,20 @@ func main() {
 	logger.Info("server stopped")
 }
 
-func health(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("API is healthy"))
+func health(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		if err := pool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("API has unhealthy service(s)"))
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("API is healthy"))
+	}
 }
 
 func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
