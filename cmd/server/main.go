@@ -7,6 +7,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -135,6 +136,11 @@ func createLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
 			return
 		}
 
+		if !isValidURL(req.URL) {
+			http.Error(w, "invalid url", http.StatusBadRequest)
+			return
+		}
+
 		var id int64
 		err = pool.QueryRow(r.Context(), "SELECT nextval('link_count')").Scan(&id)
 		if err != nil {
@@ -201,4 +207,20 @@ func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			)
 		})
 	}
+}
+
+func isValidURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return false
+	}
+	if u.Host == "" {
+		return false
+	}
+
+	return true
+
 }
