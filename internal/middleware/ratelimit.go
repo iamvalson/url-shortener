@@ -34,7 +34,6 @@ func RateLimiter(limiter *ratelimit.Limiter, logger *slog.Logger) func(http.Hand
 	}
 }
 
-
 func clientIP(r *http.Request) (string, error) {
 	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 		return ip, nil
