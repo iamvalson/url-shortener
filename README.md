@@ -117,7 +117,7 @@ curl -i -X POST http://localhost:4000/links \
 go test ./...
 ```
 
-The tests cover URL validation and the rejection of bad input. The database, cache and rate limiting code does not have automated tests yet.
+The tests cover URL validation, the rejection of bad input and the rate limiter. The rate limiter tests need Redis on `localhost:6379`, so start the Compose services first. The database and cache code does not have automated tests yet.
 
 ## Design decisions
 
