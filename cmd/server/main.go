@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/iamvalson/url-shortener/internal/handler"
 	"github.com/iamvalson/url-shortener/internal/middleware"
+	"github.com/iamvalson/url-shortener/internal/ratelimit"
 	"github.com/iamvalson/url-shortener/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -91,13 +92,15 @@ func main() {
 		log.Fatal("failed to create encoder: ", err)
 	}
 
+	// Store and Rate Limiter
 	newStore := store.New(pool, encoder, cache)
+	limiter := ratelimit.New(cache, 10, 6*time.Second)
 
 	// Routes
 	r := chi.NewRouter()
 	r.Use(middleware.RequestLogger(logger))
 	r.Get("/health", handler.Health(newStore))
-	r.Post("/links", handler.CreateLink(newStore))
+	r.With(middleware.RateLimiter(limiter, logger)).Post("/links", handler.CreateLink(newStore))
 	r.Get("/{code}", handler.Redirect(newStore))
 
 	s := &http.Server{
