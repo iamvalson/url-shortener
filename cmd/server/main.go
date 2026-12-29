@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/iamvalson/url-shortener/internal/middleware"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -66,7 +66,7 @@ func main() {
 
 	// Routes
 	r := chi.NewRouter()
-	r.Use(requestLogger(logger))
+	r.Use(middleware.RequestLogger(logger))
 	r.Get("/health", health(pool))
 	r.Post("/links", createLink(pool, encoder))
 	r.Get("/{code}", redirect(pool))
@@ -188,24 +188,6 @@ func redirect(pool *pgxpool.Pool) http.HandlerFunc {
 		}
 
 		http.Redirect(w, r, longURL, http.StatusFound)
-	}
-}
-
-func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-
-			next.ServeHTTP(ww, r)
-
-			logger.Info("request",
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", ww.Status(),
-				"duration_ms", time.Since(start).Milliseconds(),
-			)
-		})
 	}
 }
 
