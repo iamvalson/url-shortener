@@ -66,6 +66,8 @@ func main() {
 	opts.DialTimeout = 500 * time.Millisecond
 	opts.ReadTimeout = 200 * time.Millisecond
 	opts.WriteTimeout = 200 * time.Millisecond
+	opts.DialerRetries = 1
+	opts.MaxRetries = -1
 
 	cache := redis.NewClient(opts)
 	defer cache.Close()
@@ -89,7 +91,7 @@ func main() {
 		log.Fatal("failed to create encoder: ", err)
 	}
 
-	newStore := store.New(pool, encoder)
+	newStore := store.New(pool, encoder, cache)
 
 	// Routes
 	r := chi.NewRouter()

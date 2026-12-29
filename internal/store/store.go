@@ -4,23 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"github.com/sqids/sqids-go"
 )
 
 type Store struct {
 	pool    *pgxpool.Pool
 	encoder *sqids.Sqids
+	cache   *redis.Client
 }
 
 var ErrNotFound = errors.New("link not found")
 
-func New(pool *pgxpool.Pool, encoder *sqids.Sqids) *Store {
+func New(pool *pgxpool.Pool, encoder *sqids.Sqids, cache *redis.Client) *Store {
 	return &Store{
 		pool:    pool,
 		encoder: encoder,
+		cache:   cache,
 	}
 }
 
@@ -50,7 +55,19 @@ func (s *Store) CreateLink(ctx context.Context, longURL string) (string, error) 
 
 func (s *Store) GetLongURL(ctx context.Context, code string) (string, error) {
 	var longURL string
-	err := s.pool.QueryRow(ctx, "SELECT long_url FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL)
+	var expiresAt *time.Time
+
+	key := "link:" + code
+
+	longURL, rerr := s.cache.Get(ctx, key).Result()
+	if rerr == nil {
+		return longURL, nil
+	}
+	if !errors.Is(rerr, redis.Nil) {
+		log.Println("cache read failed:", rerr)
+	}
+
+	err := s.pool.QueryRow(ctx, "SELECT long_url, expires_at FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL, &expiresAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -58,6 +75,17 @@ func (s *Store) GetLongURL(ctx context.Context, code string) (string, error) {
 
 	if err != nil {
 		return "", fmt.Errorf("fetch long_url failed: %w", err)
+	}
+
+	if errors.Is(rerr, redis.Nil) {
+		ttl := 10 * time.Minute
+		if expiresAt != nil {
+			ttl = min(ttl, time.Until(*expiresAt))
+		}
+		rerr = s.cache.Set(ctx, key, longURL, ttl).Err()
+		if rerr != nil {
+			log.Println("cache write failed:", rerr)
+		}
 	}
 
 	return longURL, nil
