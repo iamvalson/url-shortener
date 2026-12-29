@@ -2,13 +2,14 @@
 
 A URL shortener written in Go, backed by Postgres and cached with Redis. I built it to practise system design and reliability engineering.
 
-**Status:** runs locally. Not deployed yet.
+**Live:** https://s.earthtovalentine.space (free hosting, so the first request after a quiet period may take about a minute)
 
 ## Features
 
 - Create short links and redirect them
 - URL validation (`http` and `https` only)
 - Redis cache for redirects, with a fallback to Postgres if Redis is down
+- Rate limiting on link creation (token bucket in Redis)
 - Health check that reports whether the database is reachable
 - Structured JSON request logs
 - Server timeouts and graceful shutdown
@@ -33,10 +34,24 @@ A URL shortener written in Go, backed by Postgres and cached with Redis. I built
 cmd/server/          startup, routes and shutdown
 internal/handler/    HTTP: reading requests, validation, status codes
 internal/store/      data: Postgres, Redis and short code generation
-internal/middleware/ request logging
+internal/middleware/ request logging and the rate limit check
+internal/ratelimit/  token bucket (Redis Lua script)
 migrations/          database schema
 infra/               Docker Compose for Postgres and Redis
 ```
+
+## Deployment
+
+```
+visitor -> Cloudflare -> Render (Docker container) -> Supabase (Postgres)
+                                                   -> Upstash (Redis)
+```
+
+- The [Dockerfile](Dockerfile) builds in two stages, so the final image holds only the program and a minimal base.
+- Render redeploys on every push to `main`. Cloudflare sits in front as part of Render.
+- `s.earthtovalentine.space` is a `CNAME` record pointing at the Render service.
+- Settings are environment variables in Render. No secrets are in the repository or the image.
+- Migrations are run by hand with `psql`. Row Level Security is enabled on the `links` table, which blocks access to it through Supabase's web API.
 
 ## Running it locally
 
@@ -80,11 +95,11 @@ go run ./cmd/server
 
 ## API
 
-| Method | Path      | Result                                                     |
-| ------ | --------- | ---------------------------------------------------------- |
-| `POST` | `/links`  | `201` with a short code, or `400` for bad input            |
-| `GET`  | `/{code}` | `302` redirect, or `404` if the link is missing or expired |
-| `GET`  | `/health` | `200`, or `503` if Postgres is unreachable                 |
+| Method | Path      | Result                                                              |
+| ------ | --------- | ------------------------------------------------------------------- |
+| `POST` | `/links`  | `201` with a short code, `400` for bad input, `429` if rate limited |
+| `GET`  | `/{code}` | `302` redirect, or `404` if the link is missing or expired          |
+| `GET`  | `/health` | `200`, or `503` if Postgres is unreachable                          |
 
 ```bash
 curl -i -X POST http://localhost:4000/links \
@@ -102,7 +117,7 @@ curl -i -X POST http://localhost:4000/links \
 go test ./...
 ```
 
-The tests cover URL validation and the rejection of bad input. The database and cache code does not have automated tests yet.
+The tests cover URL validation and the rejection of bad input. The database, cache and rate limiting code does not have automated tests yet.
 
 ## Design decisions
 
@@ -114,11 +129,21 @@ The tests cover URL validation and the rejection of bad input. The database and 
 
 **Cache entries never outlive their link.** A link is cached for 10 minutes, or until it expires if that is sooner.
 
+**Link creation is rate limited with a token bucket.** Each IP address can burst 10 requests, then gets one more every 6 seconds. A fixed window would be simpler, but allows double the limit around the window boundary. The count lives in Redis so that all instances would share it, and a Lua script makes the read, calculation and write one atomic step.
+
+**The rate limiter fails open.** If Redis is down, requests are let through. The service stays usable, but has no protection until Redis is back.
+
 ## What I learned
 
 **A working fallback can still be slow.** When I stopped Redis, redirects still succeeded, but took about 420 ms. A cache hit took 1 ms and a miss 32 ms. The Redis client was trying to connect five times, waiting between attempts. I set it to try once and not retry commands. With Redis still stopped, redirects then took 7 to 20 ms.
 
 **Silent fallbacks hide problems.** Falling back to Postgres without logging would keep the service up while nobody knew the cache was broken. Every cache failure is now logged.
+
+**Failing open can hide a broken feature.** A typo in the Lua script (`token` for `tokens`) and a missing value in `HSET` meant the limiter could not limit anything. The code compiled and the tests passed, because to Go the script is only a string. At runtime the script fails, and the only sign is a warning in the log. The limiter still needs a test that runs the script against Redis.
+
+**Behind a proxy, the connection address is not the visitor.** On Render, `RemoteAddr` was `[::1]`, so every visitor shared one bucket. I found this by logging the request headers on the live service, then removed that log.
+
+**Only trust headers that your proxy controls.** I sent fake headers to see what arrived. A fake `X-Forwarded-For` value was kept, so trusting it would let anyone dodge the limit. Cloudflare rejected a request carrying a fake `CF-Connecting-IP`, so the limiter uses that header. This would need to change on a host without Cloudflare.
 
 **Missing settings give misleading errors.** With an empty `DATABASE_URL`, the database library fell back to my system username and reported a failed password. The service now checks its settings at startup and names the missing one.
 
@@ -130,9 +155,9 @@ The tests cover URL validation and the rejection of bad input. The database and 
 
 ## Next
 
-- Deploy to a subdomain
 - Run tests automatically with CI
-- Rate limiting
+- Tests for the rate limiter and the database code
+- Abuse protection for `POST /links`, such as an API key
 - Metrics and service level objectives
 - Load testing and failure drills
 - A circuit breaker for Redis
