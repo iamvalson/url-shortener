@@ -10,21 +10,19 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sqids/sqids-go"
+	"github.com/iamvalson/url-shortener/internal/store"
 )
 
 type createLinkRequest struct {
 	URL string `json:"url"`
 }
 
-func Health(pool *pgxpool.Pool) http.HandlerFunc {
+func Health(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
-		if err := pool.Ping(ctx); err != nil {
+		if err := st.Ping(ctx); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			w.Write([]byte("API has unhealthy service(s)"))
 			return
@@ -35,7 +33,7 @@ func Health(pool *pgxpool.Pool) http.HandlerFunc {
 	}
 }
 
-func CreateLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
+func CreateLink(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req createLinkRequest
 		err := json.NewDecoder(r.Body).Decode(&req)
@@ -55,24 +53,10 @@ func CreateLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
 			return
 		}
 
-		var id int64
-		err = pool.QueryRow(r.Context(), "SELECT nextval('link_count')").Scan(&id)
-		if err != nil {
-			log.Println("counter row query failed: ", err)
-			http.Error(w, "something went wrong", http.StatusInternalServerError)
-			return
-		}
+		code, err := st.CreateLink(r.Context(), req.URL)
 
-		code, err := encoder.Encode([]uint64{uint64(id)})
 		if err != nil {
-			log.Println("url encoding failed: ", err)
-			http.Error(w, "something went wrong", http.StatusInternalServerError)
-			return
-		}
-
-		_, err = pool.Exec(r.Context(), "INSERT INTO links (short_code, long_url) VALUES ($1, $2)", code, req.URL)
-		if err != nil {
-			log.Println("link db write failed: ", err)
+			log.Println(err)
 			http.Error(w, "something went wrong", http.StatusInternalServerError)
 			return
 		}
@@ -83,20 +67,19 @@ func CreateLink(pool *pgxpool.Pool, encoder *sqids.Sqids) http.HandlerFunc {
 	}
 }
 
-func Redirect(pool *pgxpool.Pool) http.HandlerFunc {
+func Redirect(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		code := chi.URLParam(r, "code")
 
-		var longURL string
-		err := pool.QueryRow(r.Context(), "SELECT long_url FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL)
+		longURL, err := st.GetLongURL(r.Context(), code)
 
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, store.ErrNotFound) {
 			http.Error(w, "link not found", http.StatusNotFound)
 			return
 		}
 
 		if err != nil {
-			log.Println("fetch long_url failed: ", err)
+			log.Println(err)
 			http.Error(w, "something went wrong", http.StatusInternalServerError)
 			return
 		}

@@ -8,7 +8,7 @@ import (
 )
 
 func TestCreateLinkRejectsBadInput(t *testing.T) {
-	handler := CreateLink(nil, nil)
+	handler := CreateLink(nil)
 
 	tests := []struct {
 		name string
@@ -27,7 +27,7 @@ func TestCreateLinkRejectsBadInput(t *testing.T) {
 		handler(rec, req)
 
 		if rec.Code != http.StatusBadRequest {
-			t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, http.StatusBadRequest)
 		}
 	}
 
