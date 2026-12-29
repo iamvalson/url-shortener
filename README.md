@@ -80,11 +80,11 @@ go run ./cmd/server
 
 ## API
 
-| Method | Path | Result |
-|---|---|---|
-| `POST` | `/links` | `201` with a short code, or `400` for bad input |
-| `GET` | `/{code}` | `302` redirect, or `404` if the link is missing or expired |
-| `GET` | `/health` | `200`, or `503` if Postgres is unreachable |
+| Method | Path      | Result                                                     |
+| ------ | --------- | ---------------------------------------------------------- |
+| `POST` | `/links`  | `201` with a short code, or `400` for bad input            |
+| `GET`  | `/{code}` | `302` redirect, or `404` if the link is missing or expired |
+| `GET`  | `/health` | `200`, or `503` if Postgres is unreachable                 |
 
 ```bash
 curl -i -X POST http://localhost:4000/links \
@@ -93,7 +93,7 @@ curl -i -X POST http://localhost:4000/links \
 ```
 
 ```json
-{"short_code":"..."}
+{ "short_code": "..." }
 ```
 
 ## Tests
