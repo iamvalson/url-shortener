@@ -1,4 +1,4 @@
-package main
+package handler
 
 import (
 	"net/http"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestCreateLinkRejectsBadInput(t *testing.T) {
-	handler := createLink(nil, nil)
+	handler := CreateLink(nil, nil)
 
 	tests := []struct {
 		name string
