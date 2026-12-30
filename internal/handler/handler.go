@@ -19,7 +19,7 @@ type createLinkRequest struct {
 
 func Health(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
 		if err := st.Ping(ctx); err != nil {
@@ -57,6 +57,10 @@ func CreateLink(st *store.Store) http.HandlerFunc {
 
 		if err != nil {
 			log.Println(err)
+			if errors.Is(err, context.DeadlineExceeded) {
+				http.Error(w, "service is busy, try again", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "something went wrong", http.StatusInternalServerError)
 			return
 		}
@@ -80,6 +84,10 @@ func Redirect(st *store.Store) http.HandlerFunc {
 
 		if err != nil {
 			log.Println(err)
+			if errors.Is(err, context.DeadlineExceeded) {
+				http.Error(w, "service is busy, try again", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "something went wrong", http.StatusInternalServerError)
 			return
 		}
