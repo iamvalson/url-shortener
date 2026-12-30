@@ -139,12 +139,33 @@ To repeat it, start the services and the server, set `vus` in [the script](loadt
 docker run --rm -i grafana/k6 run - < loadtest/redirect.js
 ```
 
+## Failure drills
+
+I broke the dependencies on purpose, on my laptop, to see how the service behaves.
+
+| Drill | What happened |
+| ----- | ------------- |
+| Redis stopped | Redirects fell back to Postgres and took about 10 to 20 ms |
+| Link creation with Redis stopped | All 15 quick requests were allowed. With Redis back, only 10 were |
+| Postgres stopped | A cached link still redirected, an uncached one failed, and `/health` reported an error |
+| Restart with Postgres stopped | The service did not start |
+| Restart with Redis stopped | The service started anyway, as Redis is optional |
+| Redis frozen (`docker pause`) | Requests still worked, but took about 300 ms |
+| Postgres frozen | Requests that needed Postgres never returned. **Fixed**, see below |
+| Stopped during a load test | New requests got "connection refused" |
+
+**The fix.** The link queries had no time limit, so a frozen database left requests waiting for as long as it stayed frozen. Each request now waits at most 2 seconds for Postgres and then gets `503`. The health check uses the same limit.
+
+**Frozen is worse than stopped.** A stopped service refuses connections straight away. A frozen one accepts them and says nothing, so the caller needs its own time limit. With Redis frozen, the 200 ms read timeout kept requests moving, but every request paid for it. A circuit breaker would avoid that.
+
+**Graceful shutdown does not mean no errors.** The server stops accepting new requests at once and only finishes the ones already in progress. The load test kept sending new ones, which were refused.
+
 ## API
 
 | Method | Path       | Result                                                                        |
 | ------ | ---------- | ----------------------------------------------------------------------------- |
-| `POST` | `/links`   | `201` with a short code, `400` for bad input, `429` if rate limited           |
-| `GET`  | `/{code}`  | `302` redirect, or `404` if the link is missing or expired                    |
+| `POST` | `/links`   | `201` with a short code, `400` for bad input, `429` if rate limited, `503` on a database timeout |
+| `GET`  | `/{code}`  | `302` redirect, `404` if missing or expired, `503` on a database timeout      |
 | `GET`  | `/health`  | `200`, or `503` if Postgres is unreachable                                    |
 | `GET`  | `/metrics` | Prometheus metrics; needs `Authorization: Bearer <METRICS_TOKEN>`, else `401` |
 
@@ -205,6 +226,5 @@ The tests cover URL validation, the rejection of bad input and the rate limiter.
 - Tests for the database code
 - Abuse protection for `POST /links`, such as an API key
 - An alert when an objective is at risk
-- Failure drills
 - Load testing from a separate machine
 - A circuit breaker for Redis
