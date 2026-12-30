@@ -79,6 +79,7 @@ PORT=4000
 DATABASE_URL=postgres://shortener:localdev@localhost:5432/shortener?sslmode=disable
 REDIS_URL=redis://localhost:6379/0
 SQIDS_ALPHABET=your_shuffled_alphabet
+METRICS_TOKEN=some_long_random_value
 ```
 
 This command prints a shuffled alphabet:
@@ -95,11 +96,12 @@ go run ./cmd/server
 
 ## API
 
-| Method | Path      | Result                                                              |
-| ------ | --------- | ------------------------------------------------------------------- |
-| `POST` | `/links`  | `201` with a short code, `400` for bad input, `429` if rate limited |
-| `GET`  | `/{code}` | `302` redirect, or `404` if the link is missing or expired          |
-| `GET`  | `/health` | `200`, or `503` if Postgres is unreachable                          |
+| Method | Path       | Result                                                                        |
+| ------ | ---------- | ----------------------------------------------------------------------------- |
+| `POST` | `/links`   | `201` with a short code, `400` for bad input, `429` if rate limited           |
+| `GET`  | `/{code}`  | `302` redirect, or `404` if the link is missing or expired                    |
+| `GET`  | `/health`  | `200`, or `503` if Postgres is unreachable                                    |
+| `GET`  | `/metrics` | Prometheus metrics; needs `Authorization: Bearer <METRICS_TOKEN>`, else `401` |
 
 ```bash
 curl -i -X POST http://localhost:4000/links \

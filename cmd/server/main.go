@@ -18,6 +18,7 @@ import (
 	"github.com/iamvalson/url-shortener/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 	"github.com/sqids/sqids-go"
 )
@@ -96,9 +97,17 @@ func main() {
 	newStore := store.New(pool, encoder, cache)
 	limiter := ratelimit.New(cache, 10, 6*time.Second)
 
+	// Metrics Token
+	token := os.Getenv("METRICS_TOKEN")
+	if token == "" {
+		log.Fatal("METRICS_TOKEN is not set")
+	}
+
 	// Routes
 	r := chi.NewRouter()
 	r.Use(middleware.RequestLogger(logger))
+	r.Use(middleware.Metrics)
+	r.With(middleware.RequireToken(token)).Handle("/metrics", promhttp.Handler())
 	r.Get("/health", handler.Health(newStore))
 	r.With(middleware.RateLimiter(limiter, logger)).Post("/links", handler.CreateLink(newStore))
 	r.Get("/{code}", handler.Redirect(newStore))
