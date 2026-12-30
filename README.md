@@ -53,6 +53,19 @@ visitor -> Cloudflare -> Render (Docker container) -> Supabase (Postgres)
 - Settings are environment variables in Render. No secrets are in the repository or the image.
 - Migrations are run by hand with `psql`. Row Level Security is enabled on the `links` table, which blocks access to it through Supabase's web API.
 
+## Monitoring
+
+The service exposes Prometheus metrics at `/metrics`, and Grafana Cloud collects them every minute. There are two objectives for redirects, over 30 days:
+
+| Objective    | Target                                 |
+| ------------ | -------------------------------------- |
+| Availability | 99.9% of redirects do not return `5xx` |
+| Latency      | 95% of redirects finish within 100 ms  |
+
+![Grafana dashboard showing the latency and availability SLIs, both at 100%](docs/slo-dashboard.png)
+
+This screenshot covers a short period of light, mostly test traffic, so it shows that the measurement works rather than how reliable the service is. Requests are labelled by route pattern (`/{code}`) and not by path, to keep the number of time series small.
+
 ## Running it locally
 
 You need Go, Docker and a Bash shell.
@@ -141,7 +154,7 @@ The tests cover URL validation, the rejection of bad input and the rate limiter.
 
 **Silent fallbacks hide problems.** Falling back to Postgres without logging would keep the service up while nobody knew the cache was broken. Every cache failure is now logged.
 
-**Failing open can hide a broken feature.** A typo in the Lua script (`token` for `tokens`) and a missing value in `HSET` meant the limiter could not limit anything. The code compiled and the tests passed, because to Go the script is only a string. At runtime the script fails, and the only sign is a warning in the log. The limiter still needs a test that runs the script against Redis.
+**Failing open can hide a broken feature.** A typo in the Lua script (`token` for `tokens`) and a missing value in `HSET` meant the limiter could not limit anything. The code compiled and the tests passed, because to Go the script is only a string. At runtime the script fails, and the only sign is a warning in the log. A test now runs the script against Redis, locally and in CI.
 
 **Behind a proxy, the connection address is not the visitor.** On Render, `RemoteAddr` was `[::1]`, so every visitor shared one bucket. I found this by logging the request headers on the live service, then removed that log.
 
@@ -157,9 +170,8 @@ The tests cover URL validation, the rejection of bad input and the rate limiter.
 
 ## Next
 
-- Run tests automatically with CI
-- Tests for the rate limiter and the database code
+- Tests for the database code
 - Abuse protection for `POST /links`, such as an API key
-- Metrics and service level objectives
+- An alert when an objective is at risk
 - Load testing and failure drills
 - A circuit breaker for Redis
