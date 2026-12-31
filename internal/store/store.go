@@ -21,6 +21,8 @@ type Store struct {
 
 var ErrNotFound = errors.New("link not found")
 
+const dbTimeout = 2 * time.Second
+
 func New(pool *pgxpool.Pool, encoder *sqids.Sqids, cache *redis.Client) *Store {
 	return &Store{
 		pool:    pool,
@@ -35,6 +37,9 @@ func (s *Store) Ping(ctx context.Context) error {
 
 func (s *Store) CreateLink(ctx context.Context, longURL string) (string, error) {
 	var id uint64
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+
 	err := s.pool.QueryRow(ctx, "SELECT nextval('link_count')").Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("counter row query failed: %w", err)
@@ -67,7 +72,9 @@ func (s *Store) GetLongURL(ctx context.Context, code string) (string, error) {
 		log.Println("cache read failed:", rerr)
 	}
 
-	err := s.pool.QueryRow(ctx, "SELECT long_url, expires_at FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL, &expiresAt)
+	dbCtx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	err := s.pool.QueryRow(dbCtx, "SELECT long_url, expires_at FROM links WHERE short_code = $1 AND (expires_at IS NULL OR expires_at > now())", code).Scan(&longURL, &expiresAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
